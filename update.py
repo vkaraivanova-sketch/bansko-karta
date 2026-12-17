@@ -32,7 +32,13 @@ def table(data):
     if member(z, ".dbf"):
         r = shapefile.Reader(dbf=io.BytesIO(z.read(member(z, ".dbf"))), encoding=encoding(z))
         return [rec.as_dict() for rec in r.records()]
-    raw = z.read(member(z, ".csv"))
+    name = member(z, ".csv") or member(z, ".txt")
+    if not name:
+        print("НЕПОЗНАТ ФОРМАТ. Файлове в архива:")
+        for i in z.infolist():
+            print(" ", i.filename, i.file_size, "байта, начало:", z.read(i)[:16])
+        return []
+    raw = z.read(name)
     try: text = raw.decode("utf-8-sig")
     except UnicodeDecodeError: text = raw.decode("cp1251")
     return list(csv.DictReader(io.StringIO(text), dialect=csv.Sniffer().sniff(text[:4000], ";,\t")))
@@ -53,8 +59,9 @@ def build(parcels, owners):
 
     orgs = {}
     rows = table(owners)
-    print("Колони за собственост:", list(rows[0]))
-    key = id_column(rows)
+    if rows:
+        print("Колони за собственост:", list(rows[0]))
+        key = id_column(rows)
     for row in rows:
         for v in row.values():
             v = str(v).strip()
