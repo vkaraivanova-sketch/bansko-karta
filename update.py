@@ -86,6 +86,11 @@ def describe(rows):
         parts += [r["описание на правото"], r["вид на документа"]]
         if public: parts.append(r["описание на документа"])
         out[f"{n}. {r['вид на правото']}"] = "; ".join(x for x in parts if x)
+    # ключ за групиране само за публични лица; номерът на субекта не се публикува
+    mine = {hashlib.sha256(r["идентификационен номер на субекта"].encode()).hexdigest()[:12]: r["име на лицето"]
+            for r in rows if r["вид на правото"] == "Право на собственост"
+            and r["вид на лицето"] in PUBLIC and r["идентификационен номер на субекта"]}
+    if mine: out["_owners"] = list(mine.items())
     return out
 
 def build(parcels, owners):
