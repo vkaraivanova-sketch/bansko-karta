@@ -23,20 +23,76 @@ button{cursor:pointer;margin:2px 2px 2px 0}
 <ul id="list"></ul></div>
 <script>
 const map=L.map('map',{preferCanvas:true}).setView([41.838,23.488],14);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap; АГКК, КАИС — отворени данни'}).addTo(map);
+
+// Картни подложки: OpenStreetMap и сателитни изображения Esri.
+const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+  maxZoom:19,
+  attribution:'© OpenStreetMap; АГКК, КАИС — отворени данни'
+});
+const esri=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{
+  maxZoom:19,
+  attribution:'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community'
+});
+osm.addTo(map);
+L.control.layers({
+  'Стандартна карта (OpenStreetMap)':osm,
+  'Сателитна (Esri)':esri
+},null,{collapsed:false,position:'topright'}).addTo(map);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const color=p=>{const t=Object.values(p).join(' ').toLowerCase();
 return t.includes('общинска')?'#1f6fd1':t.includes('държавна')?'#c0392b':t.includes('частна')?'#e08a00':'#666'};
 const byId={},byOwner={},cart=new Set();
 try{JSON.parse(localStorage.getItem('cart')||'[]').forEach(i=>cart.add(i))}catch(e){}
 function button(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b}
-function popup(p){const d=document.createElement('div');
+function popup(p){
+  const d=document.createElement('div');
+  d.style.minWidth='280px';
   d.innerHTML='<b>'+esc(p._id)+'</b><br>';
-  d.append(button(cart.has(p._id)?'Махни от количката':'Добави в количката',()=>{cart.has(p._id)?cart.delete(p._id):cart.add(p._id);draw();map.closePopup()}),
-    button('Копирай номера',()=>navigator.clipboard.writeText(p._id)));
-  for(const[k,name]of p._owners||[])d.append(button('Избери всички ('+byOwner[k].length+') на '+name,()=>{byOwner[k].forEach(i=>cart.add(i));draw();map.closePopup()}));
-  d.insertAdjacentHTML('beforeend','<table>'+Object.entries(p).filter(([k])=>k[0]!=='_').map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+esc(v)+'</td></tr>').join('')+'</table>');
-  return d}
+  d.append(button(cart.has(p._id)?'Махни от количката':'Добави в количката',()=>{
+    cart.has(p._id)?cart.delete(p._id):cart.add(p._id);draw();map.closePopup()
+  }),button('Копирай номера',()=>navigator.clipboard.writeText(p._id)));
+
+  for(const [k,name] of p._owners||[]){
+    const ids=byOwner[k]||[];
+    d.append(button('Избери всички ('+ids.length+') на '+name,()=>{
+      ids.forEach(i=>cart.add(i));draw();map.closePopup()
+    }));
+  }
+
+  const rows=p._rights||[];
+  if(rows.length){
+    const table=document.createElement('table');
+    table.style.cssText='border-collapse:collapse;width:100%;font-size:12px;margin-top:8px';
+    table.innerHTML='<thead><tr>'+
+      ['Идентификатор на имот','Идентификатор на субект','Вид лице','Субект','Вид право','Идеални части','Вид документ'].map(x=>'<th style="text-align:left;padding:4px;border:1px solid #ccc">'+esc(x)+'</th>').join('')+
+      '</tr></thead>';
+    const tbody=document.createElement('tbody');
+    rows.forEach(r=>{
+      const tr=document.createElement('tr');
+      [p._id,r.subject_id||'Не се публикува',r.person_type||'',r.name||'Скрити лични данни',r.right||'',r.share||'',r.document_type||''].forEach(v=>{
+        const td=document.createElement('td');
+        td.style.cssText='padding:4px;border:1px solid #ddd;vertical-align:top';
+        td.textContent=v;
+        tr.append(td);
+      });
+      tbody.append(tr);
+    });
+    table.append(tbody);d.append(table);
+  }
+  const attrs=Object.entries(p).filter(([k])=>!k.startsWith('_'));
+  if(attrs.length){
+    const table=document.createElement('table');
+    table.style.cssText='border-collapse:collapse;width:100%;font-size:12px;margin-top:8px';
+    table.innerHTML='<thead><tr><th style="text-align:left">Характеристика</th><th style="text-align:left">Стойност</th></tr></thead>';
+    attrs.forEach(([k,v])=>{
+      const tr=document.createElement('tr');
+      [k,v].forEach(x=>{const td=document.createElement('td');td.style.cssText='padding:3px 6px;border-bottom:1px solid #ddd';td.textContent=x;tr.append(td)});
+      table.append(tr);
+    });
+    d.append(table);
+  }
+  return d;
+}
 function show(id){const l=byId[id];if(l){map.fitBounds(l.getBounds(),{maxZoom:18});l.openPopup()}return l}
 function draw(){
   for(const[id,l]of Object.entries(byId)){const c=cart.has(id);l.setStyle({color:c?'#8e24aa':color(l.feature.properties),weight:c?3:1,fillOpacity:c?.6:.25})}
