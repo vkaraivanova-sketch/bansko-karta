@@ -78,19 +78,38 @@ def describe(rows):
     elif owners == {"Държавата"}: kind = "Държавна"
     elif owners & {"Община", "Държавата"}: kind = "Смесена"
     else: kind = "Частна"
+
     out = {"Вид собственост": kind}
-    for n, r in enumerate(rows, 1):
-        parts = [r["вид на лицето"]]
-        public = r["вид на лицето"] in PUBLIC
-        if public: parts.append(r["име на лицето"])
-        parts += [r["описание на правото"], r["вид на документа"]]
-        if public: parts.append(r["описание на документа"])
-        out[f"{n}. {r['вид на правото']}"] = "; ".join(x for x in parts if x)
-    # ключ за групиране само за публични лица; номерът на субекта не се публикува
-    mine = {hashlib.sha256(r["идентификационен номер на субекта"].encode()).hexdigest()[:12]: r["име на лицето"]
-            for r in rows if r["вид на правото"] == "Право на собственост"
-            and r["вид на лицето"] in PUBLIC and r["идентификационен номер на субекта"]}
-    if mine: out["_owners"] = list(mine.items())
+    rights_out = []
+    public_subjects = {}
+
+    for r in rows:
+        person_type = r.get("вид на лицето", "")
+        is_public = person_type in PUBLIC
+        subject_id = (r.get("идентификационен номер на субекта", "") or "").strip()
+
+        # В публичната карта идентификаторите на физически лица не се показват
+        # и не се използват за публично групиране на имоти.
+        visible_subject_id = subject_id if is_public else ""
+
+        rights_out.append({
+            "subject_id": visible_subject_id,
+            "person_type": person_type,
+            "name": (r.get("име на лицето", "") if is_public else ""),
+            "right": r.get("вид на правото", ""),
+            "share": r.get("описание на правото", ""),
+            "document_type": r.get("вид на документа", "")
+        })
+
+        if (is_public and subject_id and
+                r.get("вид на правото") == "Право на собственост"):
+            public_subjects[subject_id] = r.get("име на лицето", "") or person_type
+
+    out["_rights"] = rights_out
+    # Оригиналният идентификатор се запазва за публичните субекти (институции
+    # и юридически лица) и служи за групиране. За физически лица не се публикува.
+    if public_subjects:
+        out["_owners"] = [[sid, name] for sid, name in public_subjects.items()]
     return out
 
 def build(parcels, owners):
