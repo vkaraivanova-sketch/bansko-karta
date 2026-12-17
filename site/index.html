@@ -11,25 +11,52 @@ header b{font-size:17px;margin-right:auto}
 input{padding:6px 8px;border:0;border-radius:4px;width:14em}
 #map{flex:1}
 td{padding:2px 6px 2px 0;vertical-align:top;border-bottom:1px solid #ddd}
+#cart{position:fixed;right:8px;bottom:24px;z-index:1000;background:#fff;color:#111;width:250px;max-height:45%;overflow:auto;padding:8px 10px;border-radius:6px;box-shadow:0 2px 10px #0005}
+#cart li span{cursor:pointer;text-decoration:underline}
+button{cursor:pointer;margin:2px 2px 2px 0}
 </style></head><body>
 <header><b>Имотите в гр. Банско</b><span id="info">Зареждане…</span>
 <input id="q" placeholder="02676.x.x и Enter" aria-label="Търсене по идентификатор"></header>
 <div id="map"></div>
+<div id="cart"><b>Количка: <i id="n">0</i></b><br>
+<button id="copy">Копирай номерата</button><button id="csv">Свали CSV</button><button id="clear">Изчисти</button>
+<ul id="list"></ul></div>
 <script>
 const map=L.map('map',{preferCanvas:true}).setView([41.838,23.488],14);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap; АГКК, КАИС — отворени данни'}).addTo(map);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const color=p=>{const t=Object.values(p).join(' ').toLowerCase();
 return t.includes('общинска')?'#1f6fd1':t.includes('държавна')?'#c0392b':t.includes('частна')?'#e08a00':'#666'};
-const byId={};
+const byId={},byOwner={},cart=new Set();
+try{JSON.parse(localStorage.getItem('cart')||'[]').forEach(i=>cart.add(i))}catch(e){}
+function button(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b}
+function popup(p){const d=document.createElement('div');
+  d.innerHTML='<b>'+esc(p._id)+'</b><br>';
+  d.append(button(cart.has(p._id)?'Махни от количката':'Добави в количката',()=>{cart.has(p._id)?cart.delete(p._id):cart.add(p._id);draw();map.closePopup()}),
+    button('Копирай номера',()=>navigator.clipboard.writeText(p._id)));
+  for(const[k,name]of p._owners||[])d.append(button('Избери всички ('+byOwner[k].length+') на '+name,()=>{byOwner[k].forEach(i=>cart.add(i));draw();map.closePopup()}));
+  d.insertAdjacentHTML('beforeend','<table>'+Object.entries(p).filter(([k])=>k[0]!=='_').map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+esc(v)+'</td></tr>').join('')+'</table>');
+  return d}
+function show(id){const l=byId[id];if(l){map.fitBounds(l.getBounds(),{maxZoom:18});l.openPopup()}return l}
+function draw(){
+  for(const[id,l]of Object.entries(byId)){const c=cart.has(id);l.setStyle({color:c?'#8e24aa':color(l.feature.properties),weight:c?3:1,fillOpacity:c?.6:.25})}
+  n.textContent=cart.size;list.textContent='';
+  [...cart].slice(0,200).forEach(id=>{const li=document.createElement('li'),s=document.createElement('span');s.textContent=id;s.onclick=()=>show(id);
+    li.append(s,' ',button('×',()=>{cart.delete(id);draw()}));list.append(li)});
+  if(cart.size>200)list.append('… и още '+(cart.size-200));
+  try{localStorage.setItem('cart',JSON.stringify([...cart]))}catch(e){}}
+copy.onclick=()=>navigator.clipboard.writeText([...cart].join('\n'));
+clear.onclick=()=>{cart.clear();draw()};
+csv.onclick=()=>{const rows=[...cart].filter(i=>byId[i]).map(i=>Object.entries(byId[i].feature.properties).filter(([k])=>k[0]!=='_').map(([k,v])=>[i,k,v]));
+  const q=v=>'"'+String(v).replace(/^[=+@-]/,"'$&").replace(/"/g,'""')+'"';
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeffИдентификатор;Поле;Стойност\n'+rows.flat().map(r=>r.map(q).join(';')).join('\n')],{type:'text/csv'}));a.download='imoti.csv';a.click()};
 fetch('data.geojson',{cache:'no-cache'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{
   L.geoJSON(d,{style:f=>({color:color(f.properties),weight:1,fillOpacity:.25}),
     onEachFeature:(f,l)=>{const p=f.properties;byId[p._id]=l;
-      l.bindPopup(()=>'<b>'+esc(p._id)+'</b><table>'+Object.entries(p).filter(([k])=>k[0]!=='_')
-        .map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+esc(v)+'</td></tr>').join('')+'</table>'
-        +(p._org?'<p>Институции и дружества: '+p._org.map(esc).join('; ')+'</p>':''),{maxWidth:320,maxHeight:300})}}).addTo(map);
+      for(const[k,name]of p._owners||[])(byOwner[k]=byOwner[k]||[]).push(p._id);
+      l.bindPopup(()=>popup(p),{maxWidth:320,maxHeight:300})}}).addTo(map);
+  draw();
   info.textContent='Данни, обработени на '+d.date;
 }).catch(()=>info.textContent='Няма данни. Пуснете update.py.');
-q.onkeydown=e=>{if(e.key!=='Enter')return;const l=byId[q.value.trim()];
-  if(l){map.fitBounds(l.getBounds(),{maxZoom:18});l.openPopup()}else info.textContent='Няма имот с този номер.'};
+q.onkeydown=e=>{if(e.key!=='Enter')return;if(!show(q.value.trim())) info.textContent='Няма имот с този номер.'};
 </script></body></html>
