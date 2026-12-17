@@ -2,13 +2,13 @@
 import csv, hashlib, io, json, re, sys, time, urllib.parse, urllib.request, zipfile, datetime as dt
 from pathlib import Path
 import shapefile
+import xml.etree.ElementTree as ET
 from pyproj import CRS, Transformer
 
 FOLDER = "област Благоевград/община Банско/гр. Банско (02676)"
 BASE = "https://kais.cadastre.bg/bg/OpenData/Download?path="
 FILES = {"parcels": "поземлени имоти.zip", "owners": "собственост ПИ.zip"}
 ID = re.compile(r"^02676\.\d+\.\d+$")
-ORG = re.compile(r"\b(ОБЩИНА|ДЪРЖАВА|МИНИСТЕРСТВО|АГЕНЦИЯ|ООД|ЕООД|АД|ЕАД|СДРУЖЕНИЕ|ФОНДАЦИЯ|КООПЕРАЦИЯ|ЧИТАЛИЩЕ)\b", re.I)
 RAW, OUT = Path("raw"), Path("site")
 
 def download(name):
@@ -27,27 +27,66 @@ def encoding(z):
 def member(z, ext):
     return next((n for n in z.namelist() if n.lower().endswith(ext)), None)
 
+def xlsx_rows(data):
+    x = zipfile.ZipFile(io.BytesIO(data))
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    text = lambda el: "".join(t.text or "" for t in el.iter(ns + "t"))
+    shared = []
+    if "xl/sharedStrings.xml" in x.namelist():
+        shared = [text(si) for si in ET.fromstring(x.read("xl/sharedStrings.xml")).iter(ns + "si")]
+    sheet = sorted(n for n in x.namelist() if n.startswith("xl/worksheets/sheet"))[0]
+    header, rows = None, []
+    for row in ET.fromstring(x.read(sheet)).iter(ns + "row"):
+        cells, col = {}, -1
+        for c in row.findall(ns + "c"):
+            letters = re.match(r"[A-Z]*", c.get("r", "")).group()
+            if letters:
+                col = -1
+                for ch in letters: col = (col + 1) * 26 + ord(ch) - 65
+            else: col += 1
+            v = c.find(ns + "v")
+            if c.get("t") == "s": value = shared[int(v.text)]
+            elif c.get("t") == "inlineStr": value = text(c)
+            else: value = v.text if v is not None else ""
+            cells[col] = (value or "").strip()
+        if header is None: header = cells
+        else: rows.append({name: cells.get(i, "") for i, name in header.items()})
+    return rows
+
 def table(data):
+    if data[:2] != b"PK":
+        sys.exit("Таблицата за собственост не е zip/xlsx.")
     z = zipfile.ZipFile(io.BytesIO(data))
-    if member(z, ".dbf"):
-        r = shapefile.Reader(dbf=io.BytesIO(z.read(member(z, ".dbf"))), encoding=encoding(z))
-        return [rec.as_dict() for rec in r.records()]
-    name = member(z, ".csv") or member(z, ".txt")
-    if not name:
-        print("НЕПОЗНАТ ФОРМАТ. Файлове в архива:")
-        for i in z.infolist():
-            print(" ", i.filename, i.file_size, "байта, начало:", z.read(i)[:16])
-        return []
-    raw = z.read(name)
-    try: text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError: text = raw.decode("cp1251")
-    return list(csv.DictReader(io.StringIO(text), dialect=csv.Sniffer().sniff(text[:4000], ";,\t")))
+    if "xl/workbook.xml" in z.namelist(): return xlsx_rows(data)
+    name = member(z, ".xlsx")
+    if name: return xlsx_rows(z.read(name))
+    sys.exit(f"Няма xlsx в архива: {z.namelist()}")
 
 def id_column(rows):
     for k in rows[0]:
         if any(ID.match(str(row[k]).strip()) for row in rows[:200]):
             return k
     sys.exit(f"Няма колона с идентификатор. Колони: {list(rows[0])}")
+
+# имена и номера на документи се показват само за тези видове лица
+PUBLIC = {"Община", "Държавата", "Юридическо лице", "Чуждестранно юридическо лице"}
+
+def describe(rows):
+    owners = {r["вид на лицето"] for r in rows if r["вид на правото"] == "Право на собственост"}
+    if not owners or "Няма данни" in owners: kind = "Няма пълни данни"
+    elif owners == {"Община"}: kind = "Общинска"
+    elif owners == {"Държавата"}: kind = "Държавна"
+    elif owners & {"Община", "Държавата"}: kind = "Смесена"
+    else: kind = "Частна"
+    out = {"Вид собственост": kind}
+    for n, r in enumerate(rows, 1):
+        parts = [r["вид на лицето"]]
+        public = r["вид на лицето"] in PUBLIC
+        if public: parts.append(r["име на лицето"])
+        parts += [r["описание на правото"], r["вид на документа"]]
+        if public: parts.append(r["описание на документа"])
+        out[f"{n}. {r['вид на правото']}"] = "; ".join(x for x in parts if x)
+    return out
 
 def build(parcels, owners):
     z = zipfile.ZipFile(io.BytesIO(parcels))
@@ -57,17 +96,10 @@ def build(parcels, owners):
     crs = CRS.from_wkt(z.read(prj).decode()) if prj else CRS.from_epsg(7801)
     tr = Transformer.from_crs(crs, 4326, always_xy=True)
 
-    orgs = {}
-    rows = table(owners)
-    if rows:
-        print("Колони за собственост:", list(rows[0]))
-        key = id_column(rows)
-    for row in rows:
-        for v in row.values():
-            v = str(v).strip()
-            # само институции и дружества; физически лица и ЕТ не се публикуват
-            if ORG.search(v) and not re.match(r"ЕТ\b", v, re.I):
-                orgs.setdefault(str(row[key]).strip(), set()).add(v)
+    rights = {}
+    for row in table(owners):
+        rights.setdefault(row["кадастрален идентификатор"], []).append(row)
+    if not rights: sys.exit("Таблицата за собственост е празна.")
 
     records = [x.as_dict() for x in r.records()]
     pid = id_column(records)
@@ -84,7 +116,7 @@ def build(parcels, owners):
         ident = str(rec[pid]).strip()
         props = {k: str(v).strip() for k, v in rec.items() if str(v).strip()}
         props["_id"] = ident
-        if ident in orgs: props["_org"] = sorted(orgs[ident])
+        if ident in rights: props.update(describe(rights[ident]))
         features.append({"type": "Feature", "properties": props,
                          "geometry": {"type": g["type"], "coordinates": walk(g["coordinates"])}})
     return {"type": "FeatureCollection", "date": dt.date.today().isoformat(), "features": features}
@@ -94,7 +126,7 @@ if __name__ == "__main__":
     data = {}
     for k, name in FILES.items():
         data[k] = download(name); time.sleep(5)
-    digest = hashlib.sha256(data["parcels"] + data["owners"]).hexdigest()
+    digest = hashlib.sha256(Path(__file__).read_bytes() + data["parcels"] + data["owners"]).hexdigest()
     mark = RAW / "last.sha256"
     if mark.exists() and mark.read_text() == digest and (OUT / "data.geojson").exists():
         print("Няма промяна."); sys.exit()
