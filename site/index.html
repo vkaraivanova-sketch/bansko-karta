@@ -1,0 +1,35 @@
+<!doctype html><html lang="bg"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Имотите в гр. Банско</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+html,body{height:100%;margin:0;font:14px/1.45 system-ui,sans-serif}
+body{display:flex;flex-direction:column}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;background:#173f35;color:#fff}
+header b{font-size:17px;margin-right:auto}
+input{padding:6px 8px;border:0;border-radius:4px;width:14em}
+#map{flex:1}
+td{padding:2px 6px 2px 0;vertical-align:top;border-bottom:1px solid #ddd}
+</style></head><body>
+<header><b>Имотите в гр. Банско</b><span id="info">Зареждане…</span>
+<input id="q" placeholder="02676.x.x и Enter" aria-label="Търсене по идентификатор"></header>
+<div id="map"></div>
+<script>
+const map=L.map('map',{preferCanvas:true}).setView([41.838,23.488],14);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap; АГКК, КАИС — отворени данни'}).addTo(map);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const color=p=>{const t=Object.values(p).join(' ').toLowerCase();
+return t.includes('общинска')?'#1f6fd1':t.includes('държавна')?'#c0392b':t.includes('частна')?'#e08a00':'#666'};
+const byId={};
+fetch('data.geojson',{cache:'no-cache'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{
+  L.geoJSON(d,{style:f=>({color:color(f.properties),weight:1,fillOpacity:.25}),
+    onEachFeature:(f,l)=>{const p=f.properties;byId[p._id]=l;
+      l.bindPopup(()=>'<b>'+esc(p._id)+'</b><table>'+Object.entries(p).filter(([k])=>k[0]!=='_')
+        .map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+esc(v)+'</td></tr>').join('')+'</table>'
+        +(p._org?'<p>Институции и дружества: '+p._org.map(esc).join('; ')+'</p>':''),{maxWidth:320,maxHeight:300})}}).addTo(map);
+  info.textContent='Данни, обработени на '+d.date;
+}).catch(()=>info.textContent='Няма данни. Пуснете update.py.');
+q.onkeydown=e=>{if(e.key!=='Enter')return;const l=byId[q.value.trim()];
+  if(l){map.fitBounds(l.getBounds(),{maxZoom:18});l.openPopup()}else info.textContent='Няма имот с този номер.'};
+</script></body></html>
